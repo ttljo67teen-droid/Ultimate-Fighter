@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#11152b">
+<title>Ultimate Fighter Arena</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#101326;color:#fff;font-family:Arial,sans-serif;text-align:center}
+header{padding:15px 8px;background:#1b2142;color:#ffd46a;font-size:clamp(20px,4vw,30px);font-weight:900;letter-spacing:1px}
+main{max-width:1000px;margin:auto;padding:12px}
+.panel{background:#1b2040;border:1px solid #39446c;border-radius:15px;padding:13px;margin:10px 0}
+h3{margin:8px 0;color:#ffda7b}
+select,input,button{font-size:16px;border:0;border-radius:10px;padding:12px;margin:5px;max-width:100%}
+select,input{background:#f1f3fa;color:#171a2c}
+button{background:#ffbd45;color:#171a20;font-weight:800;cursor:pointer}
+button:active{transform:scale(.97)}
+.menu-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.menu-buttons button{flex:1 1 145px;min-height:48px}
+#quick{background:#25c5b4}#bot{background:#a88aff}#create{background:#ffbd45}#join{background:#ff835c}
+#status{color:#ffe18b;min-height:24px;margin:8px}
+#room{font-size:20px;color:#65e9ff;font-weight:bold;word-break:break-word}
+canvas{width:100%;height:auto;display:block;background:#26304d;border:3px solid #e9b94e;border-radius:12px;touch-action:none}
+.game-wrap{position:relative}
+.controls{display:flex;justify-content:space-between;gap:10px;margin:12px auto;max-width:650px;touch-action:none}
+.control-group{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.control{width:clamp(48px,13vw,68px);height:58px;background:#35446e;color:white;padding:4px;font-size:21px;touch-action:none;user-select:none;-webkit-user-select:none}
+.attack{background:#c83d50}.guard{background:#208d79}
+.small{font-size:13px;color:#c7cce0;line-height:1.5}
+.hidden{display:none}
+@media(min-width:700px){.panel-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.controls{margin-top:18px}}
+</style>
+</head>
+<body>
+<header>⚔ ULTIMATE FIGHTER ARENA ⚔</header>
+<main>
+  <section class="panel">
+    <div class="panel-grid">
+      <div>
+        <h3>🥋 YOUR FIGHTER</h3>
+        <select id="fighter">
+          <option value="ninja">Shadow Ninja</option>
+          <option value="warrior">Fire Warrior</option>
+          <option value="cyber">Cyber Fighter</option>
+          <option value="monk">Martial Monk</option>
+        </select>
+      </div>
+      <div>
+        <h3>🏟 ARENA</h3>
+        <select id="map">
+          <option value="dojo">Traditional Dojo</option>
+          <option value="night">Neon Night City</option>
+          <option value="desert">Desert Arena</option>
+          <option value="ice">Frozen Arena</option>
+        </select>
+      </div>
+      <div>
+        <h3>🤖 BOT LEVEL</h3>
+        <select id="difficulty">
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+    </div>
+    <div class="menu-buttons">
+      <button id="quick">⚡ QUICK ONLINE MATCH</button>
+      <button id="bot">🤖 PLAY COMPUTER</button>
+      <button id="create">👥 CREATE FRIEND ROOM</button>
+    </div>
+    <div>
+      <input id="code" placeholder="ROOM CODE" maxlength="4" autocomplete="off">
+      <button id="join">JOIN FRIEND ROOM</button>
+    </div>
+    <div id="room"></div>
+    <div id="status">Choose your fighter and mode to begin.</div>
+  </section>
+
+  <div class="game-wrap">
+    <canvas id="game" width="900" height="500"></canvas>
+  </div>
+
+  <section class="controls">
+    <div class="control-group">
+      <button class="control" data-key="left">◀</button>
+      <button class="control" data-key="right">▶</button>
+      <button class="control" data-key="jump">⬆</button>
+    </div>
+    <div class="control-group">
+      <button class="control attack" data-key="punch">👊</button>
+      <button class="control attack" data-key="kick">🦶</button>
+      <button class="control guard" data-key="block">🛡</button>
+    </div>
+  </section>
+  <p class="small">Computer: A/D or ←/→ move · W/↑ jump · F punch · G kick · H block<br>
+  Mobile: use the touch buttons above. Keep this page open while playing.</p>
+</main>
+
+<script>
+const socket = io();
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+let players = [];
+let currentMap = "dojo";
+let playing = false;
+let winner = "";
+let keys = {};
+let mySlot = null;
+let lastSend = 0;
+
+function options() {
+  return {
+    fighter: $("fighter").value,
+    map: $("map").value,
+    difficulty: $("difficulty").value
+  };
+}
+function setStatus(message) { $("status").textContent = message; }
+function resetScreen() {
+  winner = "";
+  players = [];
+  playing = false;
+  mySlot = null;
+}
+$("quick").onclick = () => {
+  resetScreen();
+  socket.emit("quickMatch", options());
+  setStatus("Searching for an online opponent...");
+};
+$("bot").onclick = () => {
+  resetScreen();
+  socket.emit("playBot", options());
+  setStatus("Starting computer battle...");
+};
+$("create").onclick = () => {
+  resetScreen();
+  socket.emit("createFriendRoom", options());
+  setStatus("Creating private room...");
+};
+$("join").onclick = () => {
+  const code = $("code").value.trim().toUpperCase();
+  if (!code) { setStatus("Enter your friend's room code."); return; }
+  resetScreen();
+  socket.emit("joinFriendRoom", {code, fighter: options().fighter});
+  setStatus("Joining room...");
+};
+socket.on("roomCreated", data => {
+  $("room").textContent = "ROOM CODE: " + data.code;
+});
+socket.on("gameStarted", data => {
+  playing = true;
+  winner = "";
+  players = data.players || [];
+  currentMap = data.map || "dojo";
+  mySlot = players.findIndex(p => p.name && p.name !== "COMPUTER" && p.slot !== undefined);
+  setStatus("FIGHT! Good luck 🥊");
+});
+socket.on("gameState", data => {
+  players = data.players || [];
+  currentMap = data.map || "dojo";
+  playing = true;
+});
+socket.on("notice", setStatus);
+socket.on("errorMessage", setStatus);
+socket.on("gameOver", message => {
+  playing = false;
+  winner = message;
+  setStatus(message);
+});
+socket.on("opponentLeft", () => {
+  playing = false;
+  setStatus("Your opponent disconnected.");
+});
+
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (["arrowleft","arrowright","arrowup"," "].includes(k)) e.preventDefault();
+  if (k === "a" || k === "arrowleft") keys.left = true;
+  if (k === "d" || k === "arrowright") keys.right = true;
+  if (k === "w" || k === "arrowup" || k === " ") keys.jump = true;
+  if (k === "f") keys.punch = true;
+  if (k === "g") keys.kick = true;
+  if (k === "h") keys.block = true;
+});
+document.addEventListener("keyup", e => {
+  const k = e.key.toLowerCase();
+  if (k === "a" || k === "arrowleft") keys.left = false;
+  if (k === "d" || k === "arrowright") keys.right = false;
+  if (k === "w" || k === "arrowup" || k === " ") keys.jump = false;
+  if (k === "f") keys.punch = false;
+  if (k === "g") keys.kick = false;
+  if (k === "h") keys.block = false;
+});
+document.querySelectorAll("[data-key]").forEach(button => {
+  const key = button.dataset.key;
+  const down = e => { e.preventDefault(); keys[key] = true; };
+  const up = e => { e.preventDefault(); keys[key] = false; };
+  button.addEventListener("pointerdown", down);
+  button.addEventListener("pointerup", up);
+  button.addEventListener("pointercancel", up);
+  button.addEventListener("lostpointercapture", up);
+  button.addEventListener("contextmenu", e => e.preventDefault());
+});
+setInterval(() => {
+  if (playing && socket.connected) {
+    socket.emit("controls", {
+      left:!!keys.left, right:!!keys.right, jump:!!keys.jump,
+      punch:!!keys.punch, kick:!!keys.kick, block:!!keys.block
+    });
+  }
+}, 50);
+
+function background() {
+  const themes = {
+    dojo:["#343052","#9c7659","#40352f"],
+    night:["#101a46","#633b83","#20233d"],
+    desert:["#e7a45c","#a85b35","#66402d"],
+    ice:["#a5e6fa","#477da7","#244b70"]
+  };
+  const c = themes[currentMap] || themes.dojo;
+  const g = ctx.createLinearGradient(0,0,0,500);
+  g.addColorStop(0,c[0]); g.addColorStop(1,c[1]);
+  ctx.fillStyle = g; ctx.fillRect(0,0,900,500);
+
+  if (currentMap === "night") {
+    for(let i=0;i<12;i++){
+      ctx.fillStyle = i%2 ? "#26305d" : "#34305d";
+      ctx.fillRect(i*78,180-(i%3)*25,58,230);
+      ctx.fillStyle = "#ffe18a";
+      for(let j=0;j<4;j++) ctx.fillRect(i*78+10,195+j*35,7,12);
+    }
+  } else if (currentMap === "desert") {
+    ctx.fillStyle="rgba(255,220,150,.35)";
+    ctx.beginPath();ctx.arc(740,105,48,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#b97949";
+    ctx.beginPath();ctx.moveTo(0,340);ctx.quadraticCurveTo(220,245,430,340);ctx.quadraticCurveTo(670,250,900,340);ctx.fill();
+  } else if (currentMap === "ice") {
+    ctx.fillStyle="rgba(255,255,255,.35)";
+    for(let i=0;i<8;i++){ctx.beginPath();ctx.moveTo(i*125,330);ctx.lineTo(i*125+35,190);ctx.lineTo(i*125+75,330);ctx.fill();}
+  } else {
+    ctx.fillStyle="rgba(255,230,180,.12)";
+    for(let i=0;i<7;i++)ctx.fillRect(70+i*120,110,5,230);
+  }
+  ctx.fillStyle=c[2];ctx.fillRect(0,410,900,90);
+  ctx.strokeStyle="#f4c45e";ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(0,410);ctx.lineTo(900,410);ctx.stroke();
+  ctx.fillStyle="rgba(255,255,255,.12)";
+  for(let x=20;x<900;x+=80)ctx.fillRect(x,450,42,3);
+}
+function drawHealth() {
+  players.forEach((p,i)=>{
+    const x=i===0?35:515;
+    ctx.fillStyle="#111";ctx.fillRect(x,24,350,27);
+    ctx.fillStyle=p.color;ctx.fillRect(x,24,350*Math.max(0,p.hp)/100,27);
+    ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.strokeRect(x,24,350,27);
+    ctx.fillStyle="#fff";ctx.font="bold 17px Arial";
+    ctx.textAlign=i===0?"left":"right";
+    ctx.fillText(p.name,x+(i===0?0:350),18);
+  });
+  ctx.textAlign="left";
+}
+function drawFighter(p) {
+  const x=p.x,y=410-p.y;
+  ctx.save();ctx.translate(x,y);ctx.scale(p.facing||1,1);
+  ctx.fillStyle="rgba(0,0,0,.3)";
+  ctx.beginPath();ctx.ellipse(0,0,38,9,0,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle="#171a27";ctx.lineWidth=15;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(-12,-48);ctx.lineTo(-20,-12);
+  ctx.moveTo(12,-48);ctx.lineTo(22,-12);ctx.stroke();
+  ctx.fillStyle=p.color;ctx.fillRect(-22,-112,44,68);
+  ctx.fillStyle="#ffcc9c";ctx.beginPath();ctx.arc(0,-132,22,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#28202b";ctx.beginPath();ctx.arc(0,-140,21,Math.PI,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#111";ctx.beginPath();ctx.arc(8,-133,2.5,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle="#ffcc9c";ctx.lineWidth=12;ctx.beginPath();
+  if(p.attack==="punch"){ctx.moveTo(10,-95);ctx.lineTo(65,-100);}
+  else if(p.blocking){ctx.moveTo(10,-100);ctx.lineTo(20,-135);}
+  else{ctx.moveTo(10,-95);ctx.lineTo(35,-75);}
+  ctx.stroke();
+  if(p.attack==="kick"){
+    ctx.strokeStyle="#ffcc9c";ctx.lineWidth=14;
+    ctx.beginPath();ctx.moveTo(10,-48);ctx.lineTo(62,-65);ctx.stroke();
+  }
+  if(p.blocking){ctx.strokeStyle="#8fffe1";ctx.lineWidth=4;ctx.strokeRect(-34,-165,68,125);}
+  if(p.attack==="punch"){ctx.fillStyle="#fff";ctx.font="bold 22px Arial";ctx.fillText("POW!",43,-120);}
+  ctx.restore();
+}
+function render() {
+  background();
+  if(players.length===2){drawHealth();players.forEach(drawFighter);}
+  else {
+    ctx.textAlign="center";ctx.fillStyle="#fff";
+    ctx.font="bold 34px Arial";ctx.fillText("ULTIMATE FIGHTER",450,220);
+    ctx.font="20px Arial";ctx.fillText("CHOOSE A MODE TO START",450,260);
+    ctx.textAlign="left";
+  }
+  if(winner){
+    ctx.fillStyle="rgba(0,0,0,.72)";ctx.fillRect(0,0,900,500);
+    ctx.fillStyle="#ffdc73";ctx.font="bold 45px Arial";
+    ctx.textAlign="center";ctx.fillText(winner,450,250);ctx.textAlign="left";
+  }
+  requestAnimationFrame(render);
+}
+render();
+</script>
+</body>
+</html>
